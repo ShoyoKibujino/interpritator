@@ -1,1 +1,1 @@
-# interpritator
+# interpretator
