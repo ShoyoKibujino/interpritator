@@ -1,0 +1,382 @@
+#include <iostream>
+#include <fstream>
+#include <vector>
+#include <map>
+#include <set>
+#include <string>
+#include <cmath>
+#include <cctype>
+#include <stdexcept>
+#include <iomanip>
+using namespace std;
+
+// ---------------------------------------------------------------
+// 1. ЛЕКСЕР: превращает строку программы в список токенов
+// ---------------------------------------------------------------
+enum TokType { NUM, ID, STR, OP, END };
+
+struct Token {
+    TokType type;   // тип токена
+    string text;    // текст (имя, оператор, содержимое строки)
+    double num;     // значение, если это число
+};
+
+vector<Token> tokenize(const string& s) {
+    vector<Token> res;
+    size_t i = 0;
+    while (i < s.size()) {
+        char c = s[i];
+        if (isspace((unsigned char)c)) { i++; continue; }
+        if (c == '#') break;  // комментарий до конца строки
+
+        if (isdigit((unsigned char)c) || c == '.') {  // число
+            size_t start = i;
+            while (i < s.size() && (isdigit((unsigned char)s[i]) || s[i] == '.')) i++;
+            string t = s.substr(start, i - start);
+            double v;
+            try { v = stod(t); }
+            catch (...) { throw runtime_error("неверное число: " + t); }
+            res.push_back({NUM, t, v});
+            continue;
+        }
+        if (isalpha((unsigned char)c) || c == '_') {  // имя или ключевое слово
+            size_t start = i;
+            while (i < s.size() && (isalnum((unsigned char)s[i]) || s[i] == '_')) i++;
+            res.push_back({ID, s.substr(start, i - start), 0});
+            continue;
+        }
+        if (c == '"') {  // строковый литерал
+            size_t end = s.find('"', i + 1);
+            if (end == string::npos) throw runtime_error("не закрыта кавычка");
+            res.push_back({STR, s.substr(i + 1, end - i - 1), 0});
+            i = end + 1;
+            continue;
+        }
+        string two = s.substr(i, 2);  // двухсимвольные операторы
+        if (two == "<=" || two == ">=" || two == "==" || two == "!=") {
+            res.push_back({OP, two, 0});
+            i += 2;
+            continue;
+        }
+        if (string("+-*/%()<>=,").find(c) != string::npos) {  // односимвольные
+            res.push_back({OP, string(1, c), 0});
+            i++;
+            continue;
+        }
+        throw runtime_error(string("неизвестный символ: ") + c);
+    }
+    res.push_back({END, "", 0});  // маркер конца строки
+    return res;
+}
+
+// ---------------------------------------------------------------
+// 2. ИНТЕРПРЕТАТОР
+// ---------------------------------------------------------------
+class Interpreter {
+    map<string, double> vars;        // таблица переменных
+    vector<vector<Token>> prog;      // программа: токены каждой строки
+    vector<size_t> jmp;              // таблица переходов для if/else/while
+    const vector<Token>* t = nullptr;  // текущая разбираемая строка
+    size_t p = 0;                    // позиция в строке
+    set<string> keywords = {"let", "print", "input", "if", "then", "else",
+                            "endif", "while", "endwhile", "and", "or"};
+
+    // ---- вспомогательные функции разбора ----
+    const Token& cur() { return (*t)[p]; }
+    bool isOp(const string& s) { return cur().type == OP && cur().text == s; }
+    bool isWord(const string& s) { return cur().type == ID && cur().text == s; }
+
+    void expectOp(const string& s) {
+        if (!isOp(s)) throw runtime_error("ожидалось '" + s + "'");
+        p++;
+    }
+    void expectEnd() {
+        if (cur().type != END) throw runtime_error("лишние символы в конце строки");
+    }
+    string readName() {
+        if (cur().type != ID || keywords.count(cur().text))
+            throw runtime_error("ожидалось имя переменной");
+        return (*t)[p++].text;
+    }
+
+    // ---- разбор выражений (рекурсивный спуск) ----
+    // or -> and -> сравнение -> + - -> * / % -> число/переменная/скобки
+    double parseOr() {
+        double l = parseAnd();
+        while (isWord("or")) {
+            p++;
+            double r = parseAnd();
+            l = (l != 0 || r != 0);
+        }
+        return l;
+    }
+    double parseAnd() {
+        double l = parseCmp();
+        while (isWord("and")) {
+            p++;
+            double r = parseCmp();
+            l = (l != 0 && r != 0);
+        }
+        return l;
+    }
+    double parseCmp() {
+        double l = parseExpr();
+        if (cur().type == OP) {
+            string op = cur().text;
+            if (op == "<" || op == ">" || op == "<=" || op == ">=" || op == "==" || op == "!=") {
+                p++;
+                double r = parseExpr();
+                if (op == "<") return l < r;
+                if (op == ">") return l > r;
+                if (op == "<=") return l <= r;
+                if (op == ">=") return l >= r;
+                if (op == "==") return l == r;
+                return l != r;
+            }
+        }
+        return l;
+    }
+    double parseExpr() {
+        double l = parseTerm();
+        while (isOp("+") || isOp("-")) {
+            string op = cur().text;
+            p++;
+            double r = parseTerm();
+            l = (op == "+") ? l + r : l - r;
+        }
+        return l;
+    }
+    double parseTerm() {
+        double l = parseFactor();
+        while (isOp("*") || isOp("/") || isOp("%")) {
+            string op = cur().text;
+            p++;
+            double r = parseFactor();
+            if (op == "*") l = l * r;
+            else {
+                if (r == 0) throw runtime_error("деление на ноль");
+                l = (op == "/") ? l / r : fmod(l, r);
+            }
+        }
+        return l;
+    }
+    double parseFactor() {
+        if (cur().type == NUM) return (*t)[p++].num;
+        if (cur().type == ID) {
+            string name = cur().text;
+            if (keywords.count(name)) throw runtime_error("ожидалось выражение");
+            auto it = vars.find(name);
+            if (it == vars.end()) throw runtime_error("переменная '" + name + "' не объявлена");
+            p++;
+            return it->second;
+        }
+        if (isOp("(")) {
+            p++;
+            double v = parseOr();
+            expectOp(")");
+            return v;
+        }
+        if (isOp("-")) {  // унарный минус
+            p++;
+            return -parseFactor();
+        }
+        throw runtime_error("ожидалось выражение");
+    }
+
+    // ---- загрузка программы: токенизация + проверка блоков ----
+    void load(const vector<string>& lines) {
+        prog.clear();
+        for (size_t i = 0; i < lines.size(); i++) {
+            try { prog.push_back(tokenize(lines[i])); }
+            catch (const runtime_error& e) {
+                throw runtime_error("строка " + to_string(i + 1) + ": " + e.what());
+            }
+        }
+        jmp.assign(prog.size(), 0);
+        vector<size_t> st;  // стек открытых блоков
+        auto word = [&](size_t i) { return prog[i][0].type == ID ? prog[i][0].text : string(); };
+        auto fail = [&](size_t i, const string& m) {
+            throw runtime_error("строка " + to_string(i + 1) + ": " + m);
+        };
+        for (size_t i = 0; i < prog.size(); i++) {
+            string w = word(i);
+            if (w == "if" || w == "while") {
+                st.push_back(i);
+            } else if (w == "else") {
+                if (st.empty() || word(st.back()) != "if") fail(i, "else без соответствующего if");
+                jmp[st.back()] = i;  // при ложном условии прыгаем на else
+                st.back() = i;       // теперь открыт блок else
+            } else if (w == "endif") {
+                string o = st.empty() ? "" : word(st.back());
+                if (o != "if" && o != "else") fail(i, "endif без соответствующего if");
+                jmp[st.back()] = i;
+                st.pop_back();
+            } else if (w == "endwhile") {
+                if (st.empty() || word(st.back()) != "while") fail(i, "endwhile без соответствующего while");
+                size_t s = st.back();
+                st.pop_back();
+                jmp[s] = i;  // выход из цикла
+                jmp[i] = s;  // возврат к началу цикла
+            }
+        }
+        if (!st.empty()) fail(st.back(), "блок не закрыт");
+    }
+
+    // ---- выполнение одной строки, возвращает номер следующей ----
+    size_t step(size_t pc) {
+        if (cur().type == END) return pc + 1;  // пустая строка
+        if (cur().type != ID)
+            throw runtime_error("строка должна начинаться с команды или имени переменной");
+        string kw = cur().text;
+
+        if (kw == "let") {
+            p++;
+            string name = readName();
+            if (vars.count(name)) throw runtime_error("переменная '" + name + "' уже объявлена");
+            expectOp("=");
+            double v = parseOr();
+            expectEnd();
+            vars[name] = v;
+            return pc + 1;
+        }
+        if (kw == "print") {
+            p++;
+            if (cur().type != END) {
+                while (true) {
+                    if (cur().type == STR) { cout << cur().text; p++; }
+                    else cout << parseOr();
+                    if (isOp(",")) { p++; cout << " "; }
+                    else break;
+                }
+            }
+            expectEnd();
+            cout << "\n";
+            return pc + 1;
+        }
+        if (kw == "input") {
+            p++;
+            string name = readName();
+            if (!vars.count(name)) throw runtime_error("переменная '" + name + "' не объявлена");
+            expectEnd();
+            double v;
+            if (!(cin >> v)) throw runtime_error("ошибка ввода числа");
+            vars[name] = v;
+            return pc + 1;
+        }
+        if (kw == "if") {
+            p++;
+            double c = parseOr();
+            if (!isWord("then")) throw runtime_error("ожидалось 'then'");
+            p++;
+            expectEnd();
+            return c != 0 ? pc + 1 : jmp[pc] + 1;
+        }
+        if (kw == "else") {  // дошли до else из истинной ветки - пропускаем else-ветку
+            p++;
+            expectEnd();
+            return jmp[pc] + 1;
+        }
+        if (kw == "endif") {
+            p++;
+            expectEnd();
+            return pc + 1;
+        }
+        if (kw == "while") {
+            p++;
+            double c = parseOr();
+            expectEnd();
+            return c != 0 ? pc + 1 : jmp[pc] + 1;
+        }
+        if (kw == "endwhile") {
+            p++;
+            expectEnd();
+            return jmp[pc];  // назад на строку while - условие проверится снова
+        }
+        // иначе - присваивание: имя = выражение
+        string name = readName();
+        if (!vars.count(name))
+            throw runtime_error("переменная '" + name + "' не объявлена (используйте let)");
+        expectOp("=");
+        double v = parseOr();
+        expectEnd();
+        vars[name] = v;
+        return pc + 1;
+    }
+
+public:
+    void run(const vector<string>& lines) {
+        vars.clear();
+        load(lines);
+        size_t pc = 0;
+        while (pc < prog.size()) {
+            t = &prog[pc];
+            p = 0;
+            try { pc = step(pc); }
+            catch (const runtime_error& e) {
+                throw runtime_error("строка " + to_string(pc + 1) + ": " + e.what());
+            }
+        }
+    }
+};
+
+// ---------------------------------------------------------------
+// 3. main: запуск из файла или интерактивный режим
+// ---------------------------------------------------------------
+int main(int argc, char* argv[]) {
+    cout << setprecision(10);
+    Interpreter in;
+
+    if (argc > 1) {  // режим файла
+        ifstream f(argv[1]);
+        if (!f) {
+            cout << "Не удалось открыть файл " << argv[1] << "\n";
+            return 1;
+        }
+        vector<string> lines;
+        string s;
+        while (getline(f, s)) lines.push_back(s);
+        try { in.run(lines); }
+        catch (const runtime_error& e) {
+            cout << "Ошибка, " << e.what() << "\nВыполнение прервано.\n";
+            return 1;
+        }
+        return 0;
+    }
+
+    // интерактивный режим
+    cout << "Учебный интерпретатор. Команды: run, list, new, help, exit\n";
+    vector<string> lines;
+    string s;
+    while (true) {
+        cout << "> ";
+        if (!getline(cin, s)) break;
+        if (s.empty()) continue;
+        if (s == "exit") break;
+        if (s == "new") { lines.clear(); cout << "Программа очищена\n"; }
+        else if (s == "list") {
+            for (size_t i = 0; i < lines.size(); i++) cout << i + 1 << ": " << lines[i] << "\n";
+        }
+        else if (s == "help") {
+            cout << "Вводите строки программы, затем 'run'.\n"
+                    "let x = 1 \n"
+                    "x = x + 1 \n"
+                    "print x \n"
+                    "input x\n"
+                    "if условие then \n"
+                    "else ... \n"
+                    "endif \n"
+                    "while условие ... \n"
+                    "ndwhile\n";
+        }
+        else if (s == "run") {
+            try { in.run(lines); }
+            catch (const runtime_error& e) {
+                cout << "Ошибка, " << e.what() << "\nВыполнение прервано.\n";
+            }
+            cin.clear();
+            cin.ignore(10000, '\n');
+        }
+        else lines.push_back(s);  // обычная строка - добавляем в программу
+    }
+    return 0;
+}
