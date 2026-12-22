@@ -1,19 +1,19 @@
 #include <iostream>
-#include <fstream>
-#include <vector>
-#include <map>
-#include <set>
+#include <fstream>  // работа с файлами
+#include <vector> // динамические массивы
+#include <map> // ассоциативные массивы (таблица переменных)
+#include <set> // множество (ключевые слова)
 #include <string>
-#include <cmath>
-#include <cctype>
-#include <stdexcept>
-#include <iomanip>
+#include <cmath> // математика (fmod)
+#include <cctype> // функции isalpha, isdigit, isspace
+#include <stdexcept> // исключения (runtime_error)
+#include <iomanip> // форматирование вывода (setprecision)
 using namespace std;
 
-// ---------------------------------------------------------------
+
 // 1. ЛЕКСЕР: превращает строку программы в список токенов
-// ---------------------------------------------------------------
-enum TokType { NUM, ID, STR, OP, END };
+enum TokType { NUM, ID, STR, OP, END }; // типы токенов, которые мы используем
+// для чисел, идентификаторов, строк, операторов и конца строк
 
 struct Token {
     TokType type;   // тип токена
@@ -21,7 +21,7 @@ struct Token {
     double num;     // значение, если это число
 };
 
-vector<Token> tokenize(const string& s) {
+vector<Token> tokenize(const string& s) { // функция превращения строки в вектор токенов
     vector<Token> res;
     size_t i = 0;
     while (i < s.size()) {
@@ -69,9 +69,7 @@ vector<Token> tokenize(const string& s) {
     return res;
 }
 
-// ---------------------------------------------------------------
 // 2. ИНТЕРПРЕТАТОР
-// ---------------------------------------------------------------
 class Interpreter {
     map<string, double> vars;        // таблица переменных
     vector<vector<Token>> prog;      // программа: токены каждой строки
@@ -81,27 +79,28 @@ class Interpreter {
     set<string> keywords = {"let", "print", "input", "if", "then", "else",
                             "endif", "while", "endwhile", "and", "or"};
 
-    // ---- вспомогательные функции разбора ----
+    // вспомогательные функции разбора
     const Token& cur() { return (*t)[p]; }
-    bool isOp(const string& s) { return cur().type == OP && cur().text == s; }
+    bool isOp(const string& s) { return cur().type == OP && cur().text == s; } 
+    // проверка токена на оператор
     bool isWord(const string& s) { return cur().type == ID && cur().text == s; }
+    // проверка токена на слово
 
-    void expectOp(const string& s) {
+    void expectOp(const string& s) { // проверка обязательного наличия опертора
         if (!isOp(s)) throw runtime_error("ожидалось '" + s + "'");
         p++;
     }
-    void expectEnd() {
+    void expectEnd() { // проверка конца строки
         if (cur().type != END) throw runtime_error("лишние символы в конце строки");
     }
-    string readName() {
+    string readName() { // читает имя переменной
         if (cur().type != ID || keywords.count(cur().text))
             throw runtime_error("ожидалось имя переменной");
         return (*t)[p++].text;
     }
 
-    // ---- разбор выражений (рекурсивный спуск) ----
-    // or -> and -> сравнение -> + - -> * / % -> число/переменная/скобки
-    double parseOr() {
+    // разбор выражений (рекурсивный спуск)
+    double parseOr() {  // самый низкий приоритет, логическое or
         double l = parseAnd();
         while (isWord("or")) {
             p++;
@@ -110,7 +109,7 @@ class Interpreter {
         }
         return l;
     }
-    double parseAnd() {
+    double parseAnd() { // логическое and, приоритет выше or
         double l = parseCmp();
         while (isWord("and")) {
             p++;
@@ -119,7 +118,7 @@ class Interpreter {
         }
         return l;
     }
-    double parseCmp() {
+    double parseCmp() {  // сравнения
         double l = parseExpr();
         if (cur().type == OP) {
             string op = cur().text;
@@ -136,7 +135,7 @@ class Interpreter {
         }
         return l;
     }
-    double parseExpr() {
+    double parseExpr() { // сложение и вычитание
         double l = parseTerm();
         while (isOp("+") || isOp("-")) {
             string op = cur().text;
@@ -146,7 +145,7 @@ class Interpreter {
         }
         return l;
     }
-    double parseTerm() {
+    double parseTerm() { // умножение, деление и остаток
         double l = parseFactor();
         while (isOp("*") || isOp("/") || isOp("%")) {
             string op = cur().text;
@@ -160,7 +159,7 @@ class Interpreter {
         }
         return l;
     }
-    double parseFactor() {
+    double parseFactor() { //  число, переменная с проверкой, что она объявлена
         if (cur().type == NUM) return (*t)[p++].num;
         if (cur().type == ID) {
             string name = cur().text;
@@ -170,7 +169,7 @@ class Interpreter {
             p++;
             return it->second;
         }
-        if (isOp("(")) {
+        if (isOp("(")) { //  выражение в скобках
             p++;
             double v = parseOr();
             expectOp(")");
@@ -183,8 +182,8 @@ class Interpreter {
         throw runtime_error("ожидалось выражение");
     }
 
-    // ---- загрузка программы: токенизация + проверка блоков ----
-    void load(const vector<string>& lines) {
+    // загрузка программы
+    void load(const vector<string>& lines) { // токенизация всех строк
         prog.clear();
         for (size_t i = 0; i < lines.size(); i++) {
             try { prog.push_back(tokenize(lines[i])); }
@@ -192,26 +191,26 @@ class Interpreter {
                 throw runtime_error("строка " + to_string(i + 1) + ": " + e.what());
             }
         }
-        jmp.assign(prog.size(), 0);
+        jmp.assign(prog.size(), 0); // таблица переходов
         vector<size_t> st;  // стек открытых блоков
         auto word = [&](size_t i) { return prog[i][0].type == ID ? prog[i][0].text : string(); };
         auto fail = [&](size_t i, const string& m) {
             throw runtime_error("строка " + to_string(i + 1) + ": " + m);
         };
-        for (size_t i = 0; i < prog.size(); i++) {
+        for (size_t i = 0; i < prog.size(); i++) { // проверка блоков
             string w = word(i);
             if (w == "if" || w == "while") {
                 st.push_back(i);
-            } else if (w == "else") {
+            } else if (w == "else") { // проверяет, что на вершине if
                 if (st.empty() || word(st.back()) != "if") fail(i, "else без соответствующего if");
                 jmp[st.back()] = i;  // при ложном условии прыгаем на else
                 st.back() = i;       // теперь открыт блок else
-            } else if (w == "endif") {
+            } else if (w == "endif") { // проверяет if/else
                 string o = st.empty() ? "" : word(st.back());
                 if (o != "if" && o != "else") fail(i, "endif без соответствующего if");
                 jmp[st.back()] = i;
                 st.pop_back();
-            } else if (w == "endwhile") {
+            } else if (w == "endwhile") { // проверяет while
                 if (st.empty() || word(st.back()) != "while") fail(i, "endwhile без соответствующего while");
                 size_t s = st.back();
                 st.pop_back();
@@ -222,14 +221,14 @@ class Interpreter {
         if (!st.empty()) fail(st.back(), "блок не закрыт");
     }
 
-    // ---- выполнение одной строки, возвращает номер следующей ----
+    // выполнение одной строки, возвращает номер следующей
     size_t step(size_t pc) {
         if (cur().type == END) return pc + 1;  // пустая строка
         if (cur().type != ID)
             throw runtime_error("строка должна начинаться с команды или имени переменной");
         string kw = cur().text;
 
-        if (kw == "let") {
+        if (kw == "let") { // объявление переменной
             p++;
             string name = readName();
             if (vars.count(name)) throw runtime_error("переменная '" + name + "' уже объявлена");
@@ -239,7 +238,7 @@ class Interpreter {
             vars[name] = v;
             return pc + 1;
         }
-        if (kw == "print") {
+        if (kw == "print") { // печатает строки и выражения через запятую
             p++;
             if (cur().type != END) {
                 while (true) {
@@ -253,7 +252,7 @@ class Interpreter {
             cout << "\n";
             return pc + 1;
         }
-        if (kw == "input") {
+        if (kw == "input") { // читает число с клавиатуры
             p++;
             string name = readName();
             if (!vars.count(name)) throw runtime_error("переменная '" + name + "' не объявлена");
@@ -263,7 +262,7 @@ class Interpreter {
             vars[name] = v;
             return pc + 1;
         }
-        if (kw == "if") {
+        if (kw == "if") { // вычисляет условие
             p++;
             double c = parseOr();
             if (!isWord("then")) throw runtime_error("ожидалось 'then'");
@@ -276,24 +275,24 @@ class Interpreter {
             expectEnd();
             return jmp[pc] + 1;
         }
-        if (kw == "endif") {
+        if (kw == "endif") { // просто переход дальше
             p++;
             expectEnd();
             return pc + 1;
         }
-        if (kw == "while") {
+        if (kw == "while") { // проверяет условие
             p++;
             double c = parseOr();
             expectEnd();
             return c != 0 ? pc + 1 : jmp[pc] + 1;
         }
-        if (kw == "endwhile") {
+        if (kw == "endwhile") { // возврат назад на строку while
             p++;
             expectEnd();
-            return jmp[pc];  // назад на строку while - условие проверится снова
+            return jmp[pc];
         }
-        // иначе - присваивание: имя = выражение
-        string name = readName();
+
+        string name = readName(); // присваивание: имя = выражение
         if (!vars.count(name))
             throw runtime_error("переменная '" + name + "' не объявлена (используйте let)");
         expectOp("=");
@@ -304,7 +303,7 @@ class Interpreter {
     }
 
 public:
-    void run(const vector<string>& lines) {
+    void run(const vector<string>& lines) { // загружает и выполняет программу
         vars.clear();
         load(lines);
         size_t pc = 0;
@@ -319,9 +318,7 @@ public:
     }
 };
 
-// ---------------------------------------------------------------
 // 3. main: запуск из файла или интерактивный режим
-// ---------------------------------------------------------------
 int main(int argc, char* argv[]) {
     cout << setprecision(10);
     Interpreter in;
@@ -332,10 +329,10 @@ int main(int argc, char* argv[]) {
             cout << "Не удалось открыть файл " << argv[1] << "\n";
             return 1;
         }
-        vector<string> lines;
+        vector<string> lines; // читает файл построчно
         string s;
         while (getline(f, s)) lines.push_back(s);
-        try { in.run(lines); }
+        try { in.run(lines); } // запускает
         catch (const runtime_error& e) {
             cout << "Ошибка, " << e.what() << "\nВыполнение прервано.\n";
             return 1;
@@ -366,7 +363,7 @@ int main(int argc, char* argv[]) {
                     "else ... \n"
                     "endif \n"
                     "while условие ... \n"
-                    "ndwhile\n";
+                    "endwhile\n";
         }
         else if (s == "run") {
             try { in.run(lines); }
